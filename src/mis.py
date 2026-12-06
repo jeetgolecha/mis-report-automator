@@ -12,8 +12,9 @@ Commands:
   promote CLIENT [--approve ID..]   gate + promote candidate rules into rules.md
   status  CLIENT                    show rules, candidates, history
 
-LLM: set ANTHROPIC_API_KEY to use Claude. Without a key, a deterministic offline
-simulator runs instead, so you can test the plumbing (it is NOT real learning).
+LLM (env MIS_LLM, default auto): ANTHROPIC_API_KEY -> `claude` CLI (Claude subscription)
+-> `codex` CLI (ChatGPT subscription) -> offline simulator (plumbing test only, NOT real learning).
+Set MIS_LLM=claude-cli | codex-cli | api | mock to force one.
 """
 import argparse
 import csv
@@ -21,7 +22,10 @@ import difflib
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import urllib.request
 from collections import defaultdict
 from pathlib import Path
@@ -35,11 +39,66 @@ SYMBOLS = {"USD": "$", "GBP": "£", "EUR": "€", "INR": "₹"}
 
 
 # ---------------------------------------------------------------- LLM layer
+class LLMError(SystemExit):
+    pass
+
+
+def backend():
+    """Which LLM to use. MIS_LLM = api | claude-cli | codex-cli | mock | auto (default).
+
+    auto: API key -> `claude` CLI (your Claude subscription) -> `codex` CLI (ChatGPT
+    subscription) -> offline simulator.
+    """
+    choice = os.getenv("MIS_LLM", "auto").lower()
+    if choice != "auto":
+        return choice
+    if os.getenv("ANTHROPIC_API_KEY"):
+        return "api"
+    if shutil.which("claude"):
+        return "claude-cli"
+    if shutil.which("codex"):
+        return "codex-cli"
+    return "mock"
+
+
+CLI_FAILURES = ("failed to authenticate", "invalid api key", "usage limit", "rate limit",
+                "not logged in", "please run /login", "credit balance", "oauth")
+
+
+def run_cli(cmd, prompt, label, outfile=None):
+    try:
+        r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=300,
+                           cwd=tempfile.gettempdir())  # neutral cwd: don't load this repo's settings
+    except FileNotFoundError:
+        raise LLMError(f"`{cmd[0]}` not found. Install it and log in, or set MIS_LLM=mock to test offline.")
+    except subprocess.TimeoutExpired:
+        raise LLMError(f"{label} timed out after 300s.")
+    out = (Path(outfile).read_text() if outfile and Path(outfile).exists() else r.stdout).strip()
+    head = out[:200].lower()
+    if r.returncode != 0 or not out or any(s in head for s in CLI_FAILURES):
+        raise LLMError(f"{label} failed (exit {r.returncode}): {(out or r.stderr).strip()[:300]}\n"
+                       f"Fix the login (run `{cmd[0]}` once interactively) or set MIS_LLM=mock. "
+                       "No draft was written.")
+    return re.sub(r"^```\w*\n|\n```$", "", out)  # strip accidental code fences
+
+
 def llm(model, system_blocks, user, max_tokens=1500):
-    """Call the Claude Messages API. Returns None when no API key is set."""
+    """Run one completion on the chosen backend. Returns None only for the offline simulator."""
+    b = backend()
+    if b == "mock":
+        return None
+    system = "\n\n".join(s["text"] for s in system_blocks)
+    if b == "claude-cli":  # uses your Claude subscription login; counts against its usage limits
+        alias = "haiku" if "haiku" in model else "opus" if "opus" in model else "sonnet"
+        return run_cli(["claude", "-p", "--model", alias, "--tools", "", "--no-session-persistence",
+                        "--setting-sources", "", "--system-prompt", system], user, "claude CLI")
+    if b == "codex-cli":  # uses your ChatGPT subscription login via the Codex CLI
+        out = Path(tempfile.mkdtemp()) / "out.txt"
+        return run_cli(["codex", "exec", "--skip-git-repo-check", "-s", "read-only", "-o", str(out), "-"],
+                       f"{system}\n\n---\n\n{user}", "codex CLI", outfile=out)
     key = os.getenv("ANTHROPIC_API_KEY")
     if not key:
-        return None
+        raise LLMError("MIS_LLM=api needs ANTHROPIC_API_KEY.")
     body = {
         "model": model,
         "max_tokens": max_tokens,
@@ -258,7 +317,7 @@ def cmd_draft(a):
     (h / "draft.md").write_text(text)
     print(f"Draft written: {h / 'draft.md'}")
     print(f"Rules applied: {len(rule_lines(rules_text))}"
-          f" | mode: {'Claude' if os.getenv('ANTHROPIC_API_KEY') else 'offline simulator'}")
+          f" | LLM backend: {backend()}")
     if bad:
         print(f"WARNING unverified numbers: {bad}")
     print(f"\nNext: edit and save the version you send as {h / 'final.md'}, then run reflect.")
@@ -303,7 +362,11 @@ def cmd_reflect(a):
         rules = mock_reflect(draft, final)
     else:
         mt = re.search(r"\[.*\]", out, re.S)
-        rules = json.loads(mt.group(0)) if mt else []
+        try:
+            rules = [str(r) for r in json.loads(mt.group(0))] if mt else []
+        except json.JSONDecodeError:
+            rules = []
+            print("Reflection output was not valid JSON; nothing learned this time.")
     prop_path = cdir(a.client) / "proposals.json"
     props = json.loads(read(prop_path) or "[]")
     for r in rules:

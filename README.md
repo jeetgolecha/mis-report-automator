@@ -48,12 +48,26 @@ reflect is idempotent, clients are isolated, validation blocks bad data, Power B
 - **Promotion gate:** a rule must recur or be approved, then must not make re-drafts of the last 3 sent reports less similar to what you sent.
 - **Auditable:** keep this folder in git; every learned rule is a diff you can revert.
 
-## Modes
+## LLM backends (no API key needed)
 
-- `ANTHROPIC_API_KEY` set: drafting uses `claude-sonnet-5-5`, reflection `claude-haiku-5-5`
-  (override with `MIS_DRAFT_MODEL`, `MIS_REFLECT_MODEL`). The client memory block is marked for prompt caching.
-- No key: an offline simulator runs (it only understands "Omit section: X" rules). It tests the
-  plumbing; it is not real learning. The API path has not been run against the live API in this sample.
+Set `MIS_LLM` (default `auto`, which tries these in order):
+
+| `MIS_LLM` | Uses | Setup |
+|---|---|---|
+| `claude-cli` | **Your Claude subscription**, via headless `claude -p` | Install Claude Code and log in once (`claude`). For unattended/scheduled runs, `claude setup-token` creates a long-lived login token. |
+| `codex-cli` | **Your ChatGPT subscription**, via `codex exec` | Install the Codex CLI and run `codex login`. |
+| `api` | Anthropic API | `ANTHROPIC_API_KEY` |
+| `mock` | Offline simulator (understands only "Omit/Rename section" rules) | none. Tests plumbing, not real learning |
+
+Notes:
+- Subscription calls count against your plan's usage limits. A monthly cycle is a handful of calls per client;
+  the promotion check re-drafts the last 3 sent reports (about 6 extra calls per candidate rule).
+- If the login is expired or a limit is hit, the run **stops with a clear error and writes no draft**;
+  it never silently falls back to the simulator.
+- Models: drafting uses the `sonnet` alias, reflection `haiku` (API: `MIS_DRAFT_MODEL`, `MIS_REFLECT_MODEL`).
+- The CLI backends were tested with a fake `claude` binary (arguments, parsing, failure handling).
+  A real subscription call could not be run from the build sandbox (login expired there), and `codex-cli`
+  is untested.
 
 ## Adapting to real clients
 

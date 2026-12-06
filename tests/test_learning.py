@@ -35,8 +35,10 @@ def check(name, cond, detail=""):
         print(f"  FAIL  {name} {detail}")
 
 
-def mis(*args):
-    r = subprocess.run([sys.executable, str(P / "src/mis.py"), *args], capture_output=True, text=True)
+def mis(*args, env=None):
+    import os
+    e = {**os.environ, "MIS_LLM": "mock", **(env or {})}  # core tests use the offline simulator
+    r = subprocess.run([sys.executable, str(P / "src/mis.py"), *args], capture_output=True, text=True, env=e)
     return r.returncode, r.stdout + r.stderr
 
 
@@ -159,6 +161,34 @@ try:
     check("bad column mapping errors clearly", False)
 except SystemExit as e:
     check("bad column mapping errors clearly", "not in result" in str(e))
+
+print("\n10. Subscription CLI backend (fake `claude` binary; real login not testable here)")
+fakebin = TMP / "fakebin"; fakebin.mkdir()
+log = TMP / "args.log"
+(fakebin / "claude").write_text(f"""#!/bin/bash
+in=$(cat); echo "$@" > "{log}"
+if [ -n "$FAKE_FAIL" ]; then echo "Failed to authenticate: OAuth session expired"; exit 0; fi
+if echo "$in" | grep -q "diff between an AI draft"; then printf '```json\\n["Omit section: Outlook"]\\n```\\n'
+else printf '## Headline\\nTotal was %s.\\n' "$(echo "$in" | grep -o '"revenue": "[^"]*"' | head -1 | cut -d'"' -f4)"; fi
+""")
+(fakebin / "claude").chmod(0o755)
+emptybin = TMP / "emptybin"; emptybin.mkdir()
+cli = {"MIS_LLM": "auto", "PATH": f"{fakebin}:/usr/bin:/bin"}
+rc, out = mis("draft", "beta", "2026-09", env=cli)
+check("auto picks claude-cli when no API key", rc == 0 and "backend: claude-cli" in out, out)
+d = hist("beta", "2026-09", "draft.md").read_text()
+check("draft comes from the CLI and passes number guard", d.startswith("## Headline") and "WARNING" not in d, d)
+a = log.read_text()
+check("CLI called headless with no tools, no session, haiku/sonnet alias",
+      all(x in a for x in ("-p", "--tools", "--no-session-persistence", "--model sonnet", "--system-prompt")), a)
+hist("beta", "2026-09", "final.md").write_text(d + "\n## Outlook\nx\n")
+rc, out = mis("reflect", "beta", "2026-09", env=cli)
+check("reflection parses fenced JSON from CLI", "Omit section: Outlook" in out, out)
+rc, out = mis("draft", "beta", "2026-10", env={**cli, "FAKE_FAIL": "1"})
+check("auth failure stops the run loudly", rc != 0 and "failed" in out.lower() and "No draft was written" in out, out)
+check("no draft file left behind after auth failure", not hist("beta", "2026-10", "draft.md").exists())
+rc, out = mis("draft", "beta", "2026-08", env={"MIS_LLM": "auto", "PATH": f"{emptybin}"})
+check("auto falls back to offline simulator when no CLI/key", "backend: mock" in out, out)
 
 print(f"\n{passed} passed, {failed} failed   (scratch copy: {P})")
 sys.exit(1 if failed else 0)
