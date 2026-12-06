@@ -1,0 +1,5 @@
+__pycache__/
+.env
+# real client data and reports must never be committed
+clients/*/history/
+clients/*/proposals.json

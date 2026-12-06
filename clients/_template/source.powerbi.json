@@ -1,0 +1,12 @@
+{
+  "type": "powerbi",
+  "workspace_id": "<workspace GUID from the report URL: /groups/<this>/>",
+  "dataset_id": "<dataset GUID: workspace > dataset > Settings URL>",
+  "dax": "EVALUATE SUMMARIZECOLUMNS(Sales[Region], Sales[Product], FILTER(ALL('Date'[Year], 'Date'[Month]), 'Date'[Year] = @YEAR && 'Date'[Month] = @MONTH), \"Revenue\", [Total Revenue], \"Units\", [Total Units])",
+  "columns": {
+    "region": "Sales[Region]",
+    "product": "Sales[Product]",
+    "revenue": "[Revenue]",
+    "units": "[Units]"
+  }
+}

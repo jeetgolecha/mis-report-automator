@@ -1,0 +1,1 @@
+- The source file occasionally contains duplicate region/product rows at quarter end; validation rejects these.

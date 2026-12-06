@@ -1,0 +1,11 @@
+region,product,revenue,units
+North,Standard,292100,3075
+North,Premium,149377,934
+South,Standard,208531,2195
+South,Premium,114581,716
+East,Standard,251516,2648
+East,Premium,138228,864
+West,Standard,254379,2678
+West,Premium,142290,889
+Central,Standard,130479,1373
+Central,Premium,69463,434

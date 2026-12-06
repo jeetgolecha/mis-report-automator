@@ -1,0 +1,2 @@
+- Never state a figure that is not in the metrics JSON.
+- Keep commentary under 200 words.
